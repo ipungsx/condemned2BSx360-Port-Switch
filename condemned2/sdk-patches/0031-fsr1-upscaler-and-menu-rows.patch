@@ -1,0 +1,383 @@
+diff --git a/include/rex/ui/superposicion.h b/include/rex/ui/superposicion.h
+index fccb574..2a0d9ab 100644
+--- a/include/rex/ui/superposicion.h
++++ b/include/rex/ui/superposicion.h
+@@ -1,7 +1,7 @@
+ // A few lines of text the deko3d presenter paints over the guest output (a game's options menu), centered in a black
+ // box with the FPS counter's dot font: no ImGui and no UI drawer, so presentation stays on the game's thread (a UI
+ // drawer moves every paint to the UI thread; Dead Space 3's screen went black that way). Upper-case letters, digits,
+-// space and . : / ( ) - + > < % = ! , x. Up to 16 lines of 54. A line may start with a style byte: 1 the selected row
++// space and . : / ( ) - + > < % = ! , x. Up to 24 lines of 54. A line may start with a style byte: 1 the selected row
+ // (a blue bar), 2 a title (yellow), 3 a hint (grey) (condemned-nx sdk-patches/0024). Thread-safe; an empty list
+ // takes it away.
+ 
+diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
+index 8f67233..d58e48b 100644
+--- a/include/rex/x360/deko/render.h
++++ b/include/rex/x360/deko/render.h
+@@ -158,6 +158,7 @@ class RenderDk final : public DestinosNativos {
+   bool Presentar(rex::ui::Presenter* presentador, const TexturaSwap& swap, uint32_t ancho, uint32_t alto) override;
+   void RampaGamma(const std::array<std::array<uint16_t, 3>, 256>& rampa) override;
+   void FijarEscalaRender(uint32_t pitch, float escala) override;
++  void FijarFsr(bool activo, float nitidez = 0.2f) override;
+   void EmpezarOclusion(uint32_t base) override;
+   bool TerminarOclusion(uint32_t base, uint64_t& muestras) override {
+     (void)base;
+@@ -233,11 +234,15 @@ class RenderDk final : public DestinosNativos {
+   bool Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32_t ancho, uint32_t alto, ImagenDk& destino,
+                 uint32_t dx, uint32_t dy, const int32_t* modos_signo = nullptr, bool bytes_profundidad = false,
+                 float escala_origen = 1.0f);
+-  DkShader fs_copia_profundidad_escalada_{}, fs_copia_color_escalada_{};
+-  bool fs_copia_profundidad_escalada_valido_ = false, fs_copia_color_escalada_valido_ = false;
+-  // FijarEscalaRender: the pitch whose targets are drawn scaled, and the scale.
++  DkShader fs_copia_profundidad_escalada_{}, fs_copia_color_escalada_{}, fs_copia_color_fsr_{};
++  bool fs_copia_profundidad_escalada_valido_ = false, fs_copia_color_escalada_valido_ = false,
++       fs_copia_color_fsr_valido_ = false;
++  // FijarEscalaRender / FijarFsr: the pitch whose targets are drawn scaled, the scale, and FSR 1.0 (EASU + RCAS).
+   uint32_t escala_render_pitch_ = 0;
+   float escala_render_ = 1.0f;
++  bool fsr_activo_ = false;
++  float fsr_nitidez_ = 0.2f;
++  bool rcas_anotado_ = false;
+   float EscalaDePitch(uint32_t pitch) const {
+     return escala_render_pitch_ && pitch == escala_render_pitch_ ? escala_render_ : 1.0f;
+   }
+@@ -817,8 +822,8 @@ class RenderDk final : public DestinosNativos {
+   // Output: the guest output pass and the game's gamma ramp
+   DkShader vs_salida_{};
+   bool vs_salida_valido_ = false;
+-  std::array<std::unique_ptr<DkShader>, 8> rampas_{};  // by variant: exact, grading, FXAA
+-  std::array<bool, 8> rampas_intentadas_{};
++  std::array<std::unique_ptr<DkShader>, 16> rampas_{};  // by variant: exact, grading, FXAA, RCAS
++  std::array<bool, 16> rampas_intentadas_{};
+   std::array<std::array<uint16_t, 3>, 256> rampa_juego_{};
+   std::array<float, 256 * 4 + 8> rampa_valores_{};
+   ImagenDk rampa_tabla_;     // the ramp as a 256x1 RGBA32F texture (kFsRampa)
+diff --git a/include/rex/x360/destinos.h b/include/rex/x360/destinos.h
+index 52e4916..80a0c16 100644
+--- a/include/rex/x360/destinos.h
++++ b/include/rex/x360/destinos.h
+@@ -99,6 +99,13 @@ class DestinosNativos {
+     (void)escala;
+   }
+ 
++  // AMD FidelityFX Super Resolution 1.0 (EASU on scaled color resolves, RCAS in the output pass). Active only when
++  // internal render scale is below 1.0; sharpness is in AMD RCAS stops (0.0 sharpest .. 2.0 softest, default 0.2).
++  virtual void FijarFsr(bool activo, float nitidez = 0.2f) {
++    (void)activo;
++    (void)nitidez;
++  }
++
+   // The game's occlusion queries (ConsultaOclusion in nfsmw_nativo_sistema.cpp). Empezar: whatever is drawn
+   // until Terminar counts for the base structure. Terminar: returns the last complete count measured for
+   // that structure, in host samples and from an earlier frame, or false if there is none yet.
+diff --git a/src/ui/deko3d/presentador.cpp b/src/ui/deko3d/presentador.cpp
+index 9aee0a6..e17f0ce 100644
+--- a/src/ui/deko3d/presentador.cpp
++++ b/src/ui/deko3d/presentador.cpp
+@@ -190,7 +190,7 @@ void RasterizarContador(const char* texto, uint8_t* destino) {
+ // ---- The overlay (rex/ui/superposicion.h): a game's options menu, a few lines in the same dot font
+ 
+ constexpr uint32_t kMenuColumnas = 54;  // condemned-nx sdk-patches/0024: room for a graphics options menu
+-constexpr uint32_t kMenuFilas = 16;
++constexpr uint32_t kMenuFilas = 24;
+ constexpr uint32_t kMenuAncho = (kMenuColumnas + 2) * 6;  // a character of margin each side
+ constexpr uint32_t kMenuAlto = (kMenuFilas + 1) * 9;      // half a line of margin above and below
+ 
+diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
+index 093d876..e37f8df 100644
+--- a/src/x360/deko/destinos.cpp
++++ b/src/x360/deko/destinos.cpp
+@@ -235,6 +235,35 @@ vec3 Fxaa(vec2 uv) {
+   return (luma_b < luma_min || luma_b > luma_max) ? rgb_a : rgb_b;
+ }
+ 
++#if RCAS
++// AMD FidelityFX Super Resolution 1.0 RCAS (Robust Contrast-Adaptive Sharpening, MIT).
++vec3 Rcas(ivec2 p, vec3 e) {
++  ivec2 lim = textureSize(origen, 0) - ivec2(1);
++  vec3 b = texelFetch(origen, clamp(p + ivec2(0, -1), ivec2(0), lim), 0).rgb;
++  vec3 d = texelFetch(origen, clamp(p + ivec2(-1, 0), ivec2(0), lim), 0).rgb;
++  vec3 f = texelFetch(origen, clamp(p + ivec2(1, 0), ivec2(0), lim), 0).rgb;
++  vec3 h = texelFetch(origen, clamp(p + ivec2(0, 1), ivec2(0), lim), 0).rgb;
++  float bL = b.g + 0.5 * (b.r + b.b);
++  float dL = d.g + 0.5 * (d.r + d.b);
++  float eL = e.g + 0.5 * (e.r + e.b);
++  float fL = f.g + 0.5 * (f.r + f.b);
++  float hL = h.g + 0.5 * (h.r + h.b);
++  float nz = 0.25 * (bL + dL + fL + hL) - eL;
++  float maxL = max(max(bL, dL), max(eL, max(fL, hL)));
++  float minL = min(min(bL, dL), min(eL, min(fL, hL)));
++  nz = clamp(abs(nz) / max(maxL - minL, 1e-5), 0.0, 1.0);
++  nz = -0.5 * nz + 1.0;
++  vec3 mn4 = min(min(b, d), min(f, h));
++  vec3 mx4 = max(max(b, d), max(f, h));
++  vec3 hitMin = min(mn4, e) / max(4.0 * mx4, vec3(1e-5));
++  vec3 hitMax = (1.0 - max(mx4, e)) / min(4.0 * mn4 - 4.0, vec3(-1e-5));
++  vec3 lobeRGB = max(-hitMin, hitMax);
++  float lobe = max(-0.1875, min(max(lobeRGB.r, max(lobeRGB.g, lobeRGB.b)), 0.0)) * rampa.inverso.z;
++  lobe *= nz;
++  return clamp((lobe * (b + d + f + h) + e) / (4.0 * lobe + 1.0), 0.0, 1.0);
++}
++#endif
++
+ void main() {
+   ivec2 pixel = ivec2(gl_FragCoord.xy) - rampa.desplazamiento.xy;
+   vec3 texel;
+@@ -245,6 +274,9 @@ void main() {
+ #else
+   texel = textureLod(origen, (vec2(uvec2(pixel)) + 0.5) * rampa.inverso.xy, 0.0).rgb;
+ #endif
++#if RCAS
++  texel = Rcas(pixel, texel);
++#endif
+ #if RAMPA
+   ivec3 i = ivec3(texel * 255.0 + 0.5);
+   vec3 c = vec3(texelFetch(tabla, ivec2(i.r, 0), 0).r, texelFetch(tabla, ivec2(i.g, 0), 0).g,
+@@ -322,6 +354,114 @@ void main() {
+   color = textureLod(origen, p / vec2(textureSize(origen, 0)), 0.0);
+ }
+ )";
++// AMD FidelityFX Super Resolution 1.0 EASU (Edge-Adaptive Spatial Upsampling, MIT): 12-tap directional Lanczos-2
++// upscale from the scaled target's sub-rectangle [limites.xy, limites.zw] with anti-ringing clamping.
++constexpr const char* kFsCopiaColorFsr = R"(#version 460
++layout(binding = 0) uniform sampler2D origen;
++layout(std140, binding = 0) uniform Copia {
++  ivec4 desplazamiento;
++  vec4 escala;
++  ivec4 limites;
++} copia;
++layout(location = 0) out vec4 color;
++
++vec4 Fetch(ivec2 p) {
++  return texelFetch(origen, clamp(p, copia.limites.xy, copia.limites.zw), 0);
++}
++
++float FsrLuma(vec3 c) { return c.g * 0.5 + (c.r + c.b) * 0.25; }
++
++void FsrEasuSet(inout vec2 dir, inout float len, float w, float lA, float lB, float lC, float lD, float lE) {
++  float lenX = max(abs(lD - lC), abs(lC - lB));
++  float dirX = lD - lB;
++  dir.x += dirX * w;
++  lenX = clamp(abs(dirX) / max(lenX, 1e-5), 0.0, 1.0);
++  lenX *= lenX;
++  len += lenX * w;
++  float lenY = max(abs(lE - lC), abs(lC - lA));
++  float dirY = lE - lA;
++  dir.y += dirY * w;
++  lenY = clamp(abs(dirY) / max(lenY, 1e-5), 0.0, 1.0);
++  lenY *= lenY;
++  len += lenY * w;
++}
++
++void FsrEasuTap(inout vec3 aC, inout float aW, vec2 off, vec2 dir, vec2 len2, float lob, float clp, vec3 c) {
++  vec2 v = vec2(dot(off, dir), dot(off, vec2(-dir.y, dir.x))) * len2;
++  float d2 = min(dot(v, v), clp);
++  float wB = 0.4 * d2 - 1.0;
++  float wA = lob * d2 - 1.0;
++  wB *= wB;
++  wA *= wA;
++  wB = (25.0 / 16.0) * wB - (25.0 / 16.0 - 1.0);
++  float w = wB * wA;
++  aC += c * w;
++  aW += w;
++}
++
++void main() {
++  vec2 pp = gl_FragCoord.xy * copia.escala.xy + copia.escala.zw - 0.5;
++  ivec2 fp = ivec2(floor(pp));
++  vec2 f = pp - vec2(fp);
++
++  vec3 b = Fetch(fp + ivec2(0, -1)).rgb;
++  vec3 c = Fetch(fp + ivec2(1, -1)).rgb;
++  vec3 e = Fetch(fp + ivec2(-1, 0)).rgb;
++  vec4 f4 = Fetch(fp + ivec2(0, 0));
++  vec3 g = Fetch(fp + ivec2(1, 0)).rgb;
++  vec3 h = Fetch(fp + ivec2(2, 0)).rgb;
++  vec3 i = Fetch(fp + ivec2(-1, 1)).rgb;
++  vec3 j = Fetch(fp + ivec2(0, 1)).rgb;
++  vec3 k = Fetch(fp + ivec2(1, 1)).rgb;
++  vec3 l = Fetch(fp + ivec2(2, 1)).rgb;
++  vec3 n = Fetch(fp + ivec2(0, 2)).rgb;
++  vec3 o = Fetch(fp + ivec2(1, 2)).rgb;
++
++  float bL = FsrLuma(b), cL = FsrLuma(c);
++  float eL = FsrLuma(e), fL = FsrLuma(f4.rgb), gL = FsrLuma(g), hL = FsrLuma(h);
++  float iL = FsrLuma(i), jL = FsrLuma(j), kL = FsrLuma(k), lL = FsrLuma(l);
++  float nL = FsrLuma(n), oL = FsrLuma(o);
++
++  vec2 dir = vec2(0.0);
++  float len = 0.0;
++  FsrEasuSet(dir, len, (1.0 - f.x) * (1.0 - f.y), bL, eL, fL, gL, jL);
++  FsrEasuSet(dir, len, f.x * (1.0 - f.y), cL, fL, gL, hL, kL);
++  FsrEasuSet(dir, len, (1.0 - f.x) * f.y, fL, iL, jL, kL, nL);
++  FsrEasuSet(dir, len, f.x * f.y, gL, jL, kL, lL, oL);
++
++  float dirR = dot(dir, dir);
++  if (dirR < (1.0 / 32768.0)) {
++    dir = vec2(1.0, 0.0);
++  } else {
++    dir *= inversesqrt(dirR);
++  }
++  len *= 0.5;
++  len *= len;
++  float stretch = dot(dir, dir) / max(abs(dir.x), abs(dir.y));
++  vec2 len2 = vec2(1.0 + (stretch - 1.0) * len, 1.0 - 0.5 * len);
++  float lob = 0.5 - 0.29 * len;
++  float clp = 1.0 / lob;
++
++  vec3 aC = vec3(0.0);
++  float aW = 0.0;
++  FsrEasuTap(aC, aW, vec2(0.0, -1.0) - f, dir, len2, lob, clp, b);
++  FsrEasuTap(aC, aW, vec2(1.0, -1.0) - f, dir, len2, lob, clp, c);
++  FsrEasuTap(aC, aW, vec2(-1.0, 0.0) - f, dir, len2, lob, clp, e);
++  FsrEasuTap(aC, aW, vec2(0.0, 0.0) - f, dir, len2, lob, clp, f4.rgb);
++  FsrEasuTap(aC, aW, vec2(1.0, 0.0) - f, dir, len2, lob, clp, g);
++  FsrEasuTap(aC, aW, vec2(2.0, 0.0) - f, dir, len2, lob, clp, h);
++  FsrEasuTap(aC, aW, vec2(-1.0, 1.0) - f, dir, len2, lob, clp, i);
++  FsrEasuTap(aC, aW, vec2(0.0, 1.0) - f, dir, len2, lob, clp, j);
++  FsrEasuTap(aC, aW, vec2(1.0, 1.0) - f, dir, len2, lob, clp, k);
++  FsrEasuTap(aC, aW, vec2(2.0, 1.0) - f, dir, len2, lob, clp, l);
++  FsrEasuTap(aC, aW, vec2(0.0, 2.0) - f, dir, len2, lob, clp, n);
++  FsrEasuTap(aC, aW, vec2(1.0, 2.0) - f, dir, len2, lob, clp, o);
++
++  vec3 min4 = min(min(f4.rgb, g), min(j, k));
++  vec3 max4 = max(max(f4.rgb, g), max(j, k));
++  color = vec4(clamp(aC / max(aW, 1e-5), min4, max4), f4.a);
++}
++)";
+ // The depth copy from a target drawn at a lower internal resolution (FijarEscalaRender): each destination pixel takes
+ // the nearest source texel at escala.xy times its position plus escala.zw (depth is not filtered).
+ constexpr const char* kFsCopiaProfundidadEscalada = R"(#version 460
+@@ -352,7 +492,7 @@ void main() {
+ }
+ )";
+ 
+-constexpr uint32_t kRampaExacta = 1, kRampaGraduacion = 2, kRampaFxaa = 4;
++constexpr uint32_t kRampaExacta = 1, kRampaGraduacion = 2, kRampaFxaa = 4, kRampaRcas = 8;
+ constexpr uint32_t kBytesUboRampa = 4 * 16;  // mezcla, efectos, desplazamiento, inverso (the ramp is a texture)
+ 
+ constexpr uint32_t kBytesVolcado = 48u << 20;  // the frame dump's read-back block (PedirVolcado)
+@@ -678,6 +818,14 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
+     const float escala[4] = {escala_origen, escala_origen, (float(x0) - float(dx)) * escala_origen,
+                              (float(y0) - float(dy)) * escala_origen};
+     std::memcpy(ubo.cpu + sizeof(desplazamiento), escala, sizeof(escala));
++    const int32_t sx0 = std::max(0, int32_t(std::floor(float(x0) * escala_origen)));
++    const int32_t sy0 = std::max(0, int32_t(std::floor(float(y0) * escala_origen)));
++    const int32_t sx1 = std::min(int32_t(origen.ancho),
++                                 std::max(sx0 + 1, int32_t(std::floor(float(x0 + ancho) * escala_origen + 0.5f))));
++    const int32_t sy1 = std::min(int32_t(origen.alto),
++                                 std::max(sy0 + 1, int32_t(std::floor(float(y0 + alto) * escala_origen + 0.5f))));
++    const int32_t limites[4] = {sx0, sy0, sx1 - 1, sy1 - 1};
++    std::memcpy(ubo.cpu + sizeof(desplazamiento) + sizeof(escala), limites, sizeof(limites));
+   }
+   const uint32_t ranura = VistaDe(origen, 0x688, z || bytes_profundidad ? 0 /* RRRR */ : 0x688);
+   const uint32_t ranura_estencil = bytes_profundidad ? VistaDe(origen, 0x688, 0, DkImageFormat_None, true) : 0;
+@@ -737,7 +885,9 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
+   dkCmdBufBindDepthStencilState(cmd, &ds);
+   dkCmdBufBindVtxAttribState(cmd, nullptr, 0);
+   dkCmdBufBindVtxBufferState(cmd, nullptr, 0);
++  const bool usar_fsr = escalada && !z && fsr_activo_ && fs_copia_color_fsr_valido_;
+   const DkShader* shaders[2] = {&vs_salida_, escalada && z       ? &fs_copia_profundidad_escalada_
++                                             : usar_fsr            ? &fs_copia_color_fsr_
+                                              : escalada            ? &fs_copia_color_escalada_
+                                              : z                   ? &fs_copia_profundidad_
+                                              : bytes_profundidad ? &fs_bytes_profundidad_
+@@ -2142,6 +2292,14 @@ void RenderDk::FijarEscalaRender(uint32_t pitch, float escala) {
+               uint32_t(1280.0f * escala + 0.5f), uint32_t(720.0f * escala + 0.5f));
+ }
+ 
++void RenderDk::FijarFsr(bool activo, float nitidez) {
++  nitidez = std::clamp(nitidez, 0.0f, 2.0f);
++  if (activo == fsr_activo_ && nitidez == fsr_nitidez_) return;
++  fsr_activo_ = activo;
++  fsr_nitidez_ = nitidez;
++  REXLOG_INFO("[deko3d] FSR 1.0: {} (nitidez RCAS {:.2f} stops)", activo ? "activo" : "apagado", nitidez);
++}
++
+ void RenderDk::RampaGamma(const std::array<std::array<uint16_t, 3>, 256>& rampa) {
+   rampa_juego_ = rampa;
+   RecalcularRampa();
+@@ -2208,6 +2366,12 @@ bool RenderDk::CrearShadersSalida() {
+   if (!fs_copia_color_escalada_valido_) {
+     REXLOG_ERROR("[deko3d] no se pudo compilar la copia de color escalada: {}", ce.log);
+   }
++  const deko::Compilador::Resultado fsr = compilador_.Compilar(false, kFsCopiaColorFsr);
++  fs_copia_color_fsr_valido_ =
++      fsr.ok && nucleo_.CargarShader(fs_copia_color_fsr_, fsr.dksh, "copia de color FSR 1.0 EASU");
++  if (!fs_copia_color_fsr_valido_) {
++    REXLOG_ERROR("[deko3d] no se pudo compilar la copia FSR 1.0 EASU: {}", fsr.log);
++  }
+   const deko::Compilador::Resultado ze = compilador_.Compilar(false, kFsCopiaProfundidadEscalada);
+   fs_copia_profundidad_escalada_valido_ =
+       ze.ok && nucleo_.CargarShader(fs_copia_profundidad_escalada_, ze.dksh, "copia de profundidad escalada");
+@@ -2224,7 +2388,7 @@ bool RenderDk::CrearShadersSalida() {
+ }
+ 
+ const DkShader* RenderDk::ShaderRampa(uint32_t variante) {
+-  variante &= 7;
++  variante &= 15;
+   if (rampas_[variante]) {
+     return rampas_[variante].get();
+   }
+@@ -2236,6 +2400,7 @@ const DkShader* RenderDk::ShaderRampa(uint32_t variante) {
+   glsl += (variante & kRampaExacta) ? "#define EXACTA 1\n" : "#define EXACTA 0\n";
+   glsl += (variante & kRampaGraduacion) ? "#define GRADUACION 1\n" : "#define GRADUACION 0\n";
+   glsl += (variante & kRampaFxaa) ? "#define FXAA 1\n" : "#define FXAA 0\n";
++  glsl += (variante & kRampaRcas) ? "#define RCAS 1\n" : "#define RCAS 0\n";
+   glsl += rampa_gamma_ ? "#define RAMPA 1\n" : "#define RAMPA 0\n";
+   glsl += kFsRampa;
+   const uint64_t inicio = deko::AhoraNs();
+@@ -2245,9 +2410,9 @@ const DkShader* RenderDk::ShaderRampa(uint32_t variante) {
+     REXLOG_ERROR("[deko3d] no se pudo compilar la variante {} del pixel shader de la salida: {}", variante, r.log);
+     return nullptr;
+   }
+-  REXLOG_INFO("[deko3d] salida: variante {} (exacta {}, graduacion {}, FXAA {}) compilada en {:.1f} ms", variante,
+-              (variante & kRampaExacta) != 0, (variante & kRampaGraduacion) != 0, (variante & kRampaFxaa) != 0,
+-              double(deko::AhoraNs() - inicio) / 1e6);
++  REXLOG_INFO("[deko3d] salida: variante {} (exacta {}, graduacion {}, FXAA {}, RCAS {}) compilada en {:.1f} ms",
++              variante, (variante & kRampaExacta) != 0, (variante & kRampaGraduacion) != 0,
++              (variante & kRampaFxaa) != 0, (variante & kRampaRcas) != 0, double(deko::AhoraNs() - inicio) / 1e6);
+   rampas_[variante] = std::move(shader);
+   return rampas_[variante].get();
+ }
+@@ -2266,12 +2431,17 @@ bool RenderDk::PintarSalida(DkImage& salida, uint32_t ancho_salida, uint32_t alt
+   }
+   const bool exacta = ancho_salida == ancho && alto_salida == alto;
+   const bool fxaa = hooks_.Fxaa();
++  const bool rcas = fsr_activo_ && escala_render_ < 1.0f;
+   if (fxaa != fxaa_anotado_) {
+     fxaa_anotado_ = fxaa;
+     REXLOG_INFO("[deko3d] antialiasing en la salida: {}", fxaa ? "FXAA" : "ninguno");
+   }
++  if (rcas != rcas_anotado_) {
++    rcas_anotado_ = rcas;
++    REXLOG_INFO("[deko3d] nitidez FSR 1.0 RCAS en la salida: {}", rcas ? "activo" : "apagado");
++  }
+   const DkShader* fs = ShaderRampa((exacta ? kRampaExacta : 0) | (graduacion_ ? kRampaGraduacion : 0) |
+-                                   (fxaa ? kRampaFxaa : 0));
++                                   (fxaa ? kRampaFxaa : 0) | (rcas ? kRampaRcas : 0));
+   if (!fs) {
+     fs = ShaderRampa(kRampaExacta);
+   }
+@@ -2301,7 +2471,8 @@ bool RenderDk::PintarSalida(DkImage& salida, uint32_t ancho_salida, uint32_t alt
+     return false;
+   }
+   const int32_t desplazamiento[4] = {0, 0, 0, 0};
+-  const float inverso[4] = {1.0f / float(std::max(ancho, 1u)), 1.0f / float(std::max(alto, 1u)), 0.0f, 0.0f};
++  const float inverso[4] = {1.0f / float(std::max(ancho, 1u)), 1.0f / float(std::max(alto, 1u)),
++                            rcas ? std::exp2(-fsr_nitidez_) : 0.0f, 0.0f};
+   std::memcpy(ubo.cpu, rampa_valores_.data() + 256 * 4, 8 * sizeof(float));  // mezcla, efectos
+   std::memcpy(ubo.cpu + 32, desplazamiento, sizeof(desplazamiento));
+   std::memcpy(ubo.cpu + 48, inverso, sizeof(inverso));
+@@ -2421,8 +2592,8 @@ bool RenderDk::Presentar(rex::ui::Presenter* presentador, const TexturaSwap& swa
+       const ImagenDk* fuente = origen;
+       if (desde_destino) {
+         // From the target only texel for texel at the same size (it is taller than the front buffer); otherwise, or
+-        // with FXAA, the copy is made now and painted as always.
+-        if (hooks_.Fxaa() || contexto.ancho() != w || contexto.alto() != h) {
++        // with FXAA / FSR RCAS, the copy is made now and painted as always.
++        if (hooks_.Fxaa() || (fsr_activo_ && escala_render_ < 1.0f) || contexto.ancho() != w || contexto.alto() != h) {
+           MaterializarFrontal();
+           fuente = TexturaResuelta(base);
+         } else {

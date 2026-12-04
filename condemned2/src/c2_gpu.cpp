@@ -89,6 +89,8 @@ REXCVAR_DECLARE(bool, c2_mosaico_unico);       // c2_menu.cpp
 REXCVAR_DECLARE(bool, c2_desenfoque_movimiento);  // c2_menu.cpp
 REXCVAR_DECLARE(bool, c2_sombras);             // c2_menu.cpp
 REXCVAR_DECLARE(int32_t, c2_resolucion);       // c2_menu.cpp
+REXCVAR_DECLARE(bool, c2_fsr);                 // c2_menu.cpp
+REXCVAR_DECLARE(double, c2_fsr_nitidez);       // c2_menu.cpp
 REXCVAR_DECLARE(bool, switch_captura_pedida);  // ZL + ZR + Down (sdk/src/input/switch/switch_input_driver.cpp)
 REXCVAR_DECLARE(bool, switch_volcado_pedido);  // ZL + ZR + Left: every resolved texture of the next frame
 REXCVAR_DECLARE(bool, switch_omitir_pedido);   // ZL + ZR + Right: next draw-skipping mode (SkipMode)
@@ -1476,6 +1478,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     const float escala = lineas >= 720 || lineas < 360 ? 1.0f : float(lineas) / 720.0f;
     const bool una_pasada = mosaico_pitch_ && REXCVAR_GET(c2_mosaico_unico) && swaps_ <= mosaico_swap_visto_ + 1;
     destinos_->FijarEscalaRender(una_pasada && escala < 1.0f ? mosaico_ancho_ : 0, escala);
+    destinos_->FijarFsr(REXCVAR_GET(c2_fsr), float(REXCVAR_GET(c2_fsr_nitidez)));
   }
 
   // ---- Options-menu settings that leave whole passes out (c2_menu.cpp), for frame rate.

@@ -43,10 +43,15 @@ REXCVAR_DEFINE_BOOL(c2_desenfoque_movimiento, true, "C2",
 REXCVAR_DEFINE_BOOL(c2_sombras, true, "C2",
                     "The stencil shadow volumes (options menu). false = no dynamic shadows: higher frame rate");
 REXCVAR_DEFINE_INT32(c2_resolucion, 720, "C2",
-                     "Internal resolution of the 3D scene in lines (options menu): 720, 630 or 540. Below 720 the "
-                     "scene is drawn smaller and stretched to 1280x720: higher frame rate, softer image. Needs "
-                     "c2_mosaico_unico")
+                     "Internal resolution of the 3D scene in lines (options menu): 720, 630, 600 or 540. Below 720 the "
+                     "scene is drawn smaller and upscaled to 1280x720: higher frame rate. Needs c2_mosaico_unico")
     .range(360, 720);
+REXCVAR_DEFINE_BOOL(c2_fsr, true, "C2",
+                    "AMD FidelityFX Super Resolution 1.0 (EASU + RCAS) when internal resolution is below 720p "
+                    "(options menu). false = bilinear");
+REXCVAR_DEFINE_DOUBLE(c2_fsr_nitidez, 0.2, "C2",
+                      "FSR 1.0 RCAS sharpening attenuation in stops (0.0 sharpest .. 2.0 softest, default 0.2)")
+    .range(0.0, 2.0);
 REXCVAR_DEFINE_BOOL(c2_mosaico_unico, true, "C2",
                     "The scene in one pass instead of the Xbox 360's two EDRAM tiles (options menu): half the draws, "
                     "no seam between the halves. false = two tiles as on the console");
@@ -138,15 +143,20 @@ std::vector<Fila>& Filas() {
     f.push_back({"FILM GRAIN", "c2_grano_pelicula", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_grano_pelicula)); },
                  [](size_t i) { REXCVAR_SET(c2_grano_pelicula, i == 1); }, false});
-    // The scene drawn at fewer lines and stretched back (c2_gpu.cpp, AplicarResolucion); with ONE PASS only.
-    f.push_back({"RESOLUTION", "c2_resolucion", {"720P", "630P (FASTER)", "540P (FASTEST)"}, {"720", "630", "540"},
-                 [] { return Cercano({720, 630, 540}, REXCVAR_GET(c2_resolucion)); },
+    // The scene drawn at fewer lines and upscaled back (c2_gpu.cpp, AplicarResolucion); with ONE PASS only.
+    f.push_back({"RESOLUTION", "c2_resolucion", {"720P", "630P (FASTER)", "600P (FASTER)", "540P (FASTEST)"},
+                 {"720", "630", "600", "540"},
+                 [] { return Cercano({720, 630, 600, 540}, REXCVAR_GET(c2_resolucion)); },
                  [](size_t i) {
-                   static constexpr int32_t kLineas[] = {720, 630, 540};
+                   static constexpr int32_t kLineas[] = {720, 630, 600, 540};
                    REXCVAR_SET(c2_resolucion, kLineas[i]);
                    if (i > 0) REXCVAR_SET(c2_mosaico_unico, true);  // it needs the single pass
                  },
                  false});
+    // AMD FidelityFX Super Resolution 1.0 (EASU + RCAS) when RESOLUTION is below 720P; inactive at 720P.
+    f.push_back({"UPSCALING", "c2_fsr", {"BILINEAR", "FSR 1.0"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(c2_fsr)); },
+                 [](size_t i) { REXCVAR_SET(c2_fsr, i == 1); }, false});
     // Whole passes left out, for frame rate (c2_gpu.cpp, OmitidoPorOpciones).
     f.push_back({"MOTION BLUR", "c2_desenfoque_movimiento", {"OFF (FASTER)", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_desenfoque_movimiento)); },
@@ -319,13 +329,13 @@ void CargarOpciones() {
   if (!std::filesystem::exists(Fichero(), ec)) return;
   rex::cvar::LoadConfig(Fichero());
   REXLOG_INFO("c2: opciones de {} (CPU {} MHz, GPU portatil {} MHz, anisotropico {}, FXAA {}, grano {}, "
-              "profundidad de campo {}, nitidez {}, una pasada {}, resolucion {}p, desenfoque de movimiento {}, sombras "
-              "{}, brillo {}, gamma {})",
+              "profundidad de campo {}, nitidez {}, una pasada {}, resolucion {}p, FSR {}, desenfoque de movimiento {}, "
+              "sombras {}, brillo {}, gamma {})",
               Fichero().string(), REXCVAR_GET(c2_cpu_mhz), REXCVAR_GET(c2_gpu_portatil_mhz),
               REXCVAR_GET(nfsmw_nativo_anisotropico), REXCVAR_GET(c2_fxaa), REXCVAR_GET(c2_grano_pelicula),
               REXCVAR_GET(c2_profundidad_campo), REXCVAR_GET(c2_nitidez), REXCVAR_GET(c2_mosaico_unico),
-              REXCVAR_GET(c2_resolucion), REXCVAR_GET(c2_desenfoque_movimiento), REXCVAR_GET(c2_sombras), REXCVAR_GET(c2_brillo),
-              REXCVAR_GET(c2_gamma));
+              REXCVAR_GET(c2_resolucion), REXCVAR_GET(c2_fsr), REXCVAR_GET(c2_desenfoque_movimiento),
+              REXCVAR_GET(c2_sombras), REXCVAR_GET(c2_brillo), REXCVAR_GET(c2_gamma));
 }
 
 void Instalar() {

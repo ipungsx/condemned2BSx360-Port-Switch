@@ -12,6 +12,7 @@ repository derived from it.
 | [NFSMW-NX](https://github.com/StevensND/nfsmw-nx) by StevensND | The port this repository was forked from: the Horizon (Switch) layer and deko3d renderer in `sdk/` (via `rexglue-sdk-nx`), and the shader tools in `shaders/` | GPL-3.0 (this repository), BSD-3-Clause (SDK changes), MIT (translator changes) |
 | [ReXGlue SDK](https://github.com/rexglue/rexglue-sdk) by Tom Clay, with portions from [Xenia](https://xenia.jp) (Ben Vanik and the Xenia contributors) | `sdk/`: Xbox 360 kernel and runtime, GPU command processing, Switch layer | BSD-3-Clause (`sdk/LICENSE`) |
 | [XenosRecomp](https://github.com/hedge-dev/XenosRecomp) by hedge-dev and contributors | `shaders/XenosRecomp`: Xenos microcode to HLSL translator | MIT (`shaders/LICENSE.md`) |
+| [AMD FidelityFX Super Resolution 1.0](https://github.com/GPUOpen-Effects/FidelityFX-FSR) by Advanced Micro Devices, Inc. | `condemned2/sdk-patches/0031-fsr1-upscaler-and-menu-rows.patch`: EASU and RCAS upscaling/sharpening shaders | MIT |
 
 The Horizon (Switch) layer and renderer in `sdk/` are under the SDK's BSD-3-Clause license, and the changes in
 `shaders/XenosRecomp` under MIT, so they can be reused by other ports. The rest of this repository is GPL-3.0

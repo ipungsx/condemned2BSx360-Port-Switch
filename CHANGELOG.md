@@ -4,6 +4,23 @@ Every fix made while bringing Condemned 2: Bloodshot up on the Switch, newest fi
 the console, what caused it and where the fix lives. SDK fixes are patches in `condemned2/sdk-patches/`, applied in
 order on top of `rexglue-sdk-nx`.
 
+## 0.2.3
+
+### Achievement names
+- At each start, once the runtime has loaded the title's XDBF, `achievements/names.toml` is written next to the
+  unlock file: `title_id` and one `[[achievements]]` table per achievement with `id`, `gamerscore`, and
+  `label_`/`description_`/`locked_<language>` for each of the game's languages. Written to a temporary file and
+  renamed, so a crash never leaves a half-written file.
+
+### Resolution and upscaling
+- **RESOLUTION** gains **600P**, between 630P and 540P.
+- **UPSCALING** (`c2_fsr`): **FSR 1.0** (default) or **BILINEAR**. With FSR 1.0 the scaled-down scene is stretched
+  back to 1280x720 with AMD FidelityFX Super Resolution 1.0 EASU, then sharpened with RCAS
+  (`c2_fsr_nitidez`, 0.2) in the final pass. At 720P nothing changes.
+- The options menu holds up to 24 rows.
+- `sdk-patches/0031-fsr1-upscaler-and-menu-rows.patch`: `FijarFsr` in the renderer, the EASU copy shader, RCAS in
+  the final ramp pass, 24 menu rows.
+
 ## 0.2.2 (testing)
 
 ### Resolution option
