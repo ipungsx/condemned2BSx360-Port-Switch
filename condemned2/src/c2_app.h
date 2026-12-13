@@ -48,17 +48,15 @@
 // Horizon OC); without one the game stays at 460. The game is GPU-bound in handheld (the GPU busy ~95 % of each
 // frame at 460 MHz), so this is the setting that moves the frame rate without touching the image. Default 768: with
 // a clock sysmodule the docked rate in the hands too (more battery and heat), without one simply 460.
-REXCVAR_DEFINE_INT32(c2_gpu_portatil_mhz, 768, "C2",
+REXCVAR_DEFINE_INT32(c2_gpu_portatil_mhz, 0, "C2",
                      "GPU in handheld mode: 384 or 460 MHz through Horizon's performance profiles, 614 or 768 MHz "
-                     "through sys-clk / Horizon OC when installed; 0 = leave it (307.2 MHz stock)")
+                     "through sys-clk / Horizon OC when installed; 0 = stock (307.2 MHz)")
     .range(0, 768);
 
-// CPU clock for the session. The game is CPU-bound (its main thread fills a core at Horizon's default 1020 MHz in
-// handheld); 1785 MHz is the console's own boost rate, the one commercial games use while loading, available on Erista
-// and Mariko alike. Asked of sys-clk / Horizon OC when one is running (its override), set through clkrst otherwise,
-// and given back at exit. 0 = leave the clock alone.
-REXCVAR_DEFINE_INT32(c2_cpu_mhz, 1785, "C2",
-                     "CPU clock while the game runs: 1224, 1428, 1581 or 1785 MHz; 0 = leave it (options menu)")
+// CPU clock for the session. 0 = stock (1020 MHz); higher steps (up to 1785 MHz) can be chosen in the options menu
+// (asked of sys-clk / Horizon OC when running, set through clkrst otherwise, and given back at exit).
+REXCVAR_DEFINE_INT32(c2_cpu_mhz, 0, "C2",
+                     "CPU clock while the game runs: 1224, 1428, 1581 or 1785 MHz; 0 = stock (options menu)")
     .range(0, 1785);
 
 REXCVAR_DEFINE_STRING(c2_game_dir, "", "C2", "Extracted disc folder. Empty: game/ next to the executable.");
@@ -102,6 +100,8 @@ class C2App : public rex::ReXApp {
     c2::menu::CargarOpciones();  // the options menu's saved choices, over c2.toml (before the cvars are final)
     DefaultFlag("input_vibracion", "true");
     DefaultFlag("input_vibracion_fuerza", "0.5");
+    DefaultFlag("nfsmw_dk_geometria_mb", "96");
+    DefaultFlag("nfsmw_nativo_leer_resueltas_texels", "0");
 #if !C2_DEKO3D
     DefaultFlag("gpu_plugin", "xenos");
 #endif

@@ -1,0 +1,284 @@
+diff --git a/include/rex/x360/deko/render.h b/include/rex/x360/deko/render.h
+index d58e48b..380c123 100644
+--- a/include/rex/x360/deko/render.h
++++ b/include/rex/x360/deko/render.h
+@@ -145,6 +145,9 @@ struct EntradaVerticesDk {
+   };
+   std::vector<Manual> manuales;
+   std::vector<uint32_t> ranuras_manuales;  // storage buffer b reads vertex fetch constant ranuras_manuales[b]
++  std::array<uint32_t, 64> descriptores_manuales{};  // precomputed UBO 3 payload for manual fetches
++  mutable uint64_t descriptores_trabajo = UINT64_MAX;
++  mutable DkGpuAddr descriptores_gpu = 0;
+ };
+ 
+ class RenderDk final : public DestinosNativos {
+@@ -267,7 +270,8 @@ class RenderDk final : public DestinosNativos {
+   std::unordered_map<uint32_t, BytesProfundidad> bytes_profundidad_;
+   std::unordered_set<uint32_t> bases_bytes_profundidad_;
+   void HacerBytesProfundidad(const ImagenDk& profundidad, uint32_t base, const ImagenDk& resuelta, int32_t x0,
+-                             int32_t y0, uint32_t ancho, uint32_t alto, uint32_t dx, uint32_t dy);
++                             int32_t y0, uint32_t ancho, uint32_t alto, uint32_t dx, uint32_t dy,
++                             float escala_origen = 1.0f);
+   // A resolved texture sampled with signed or biased components (TextureSign 1 or 2): the GPU applies them while
+   // fetching, the host image holds the unsigned values, so a converted copy is sampled instead (texturas.cpp).
+   struct ConvertidaSigno {
+@@ -704,6 +708,9 @@ class RenderDk final : public DestinosNativos {
+     std::array<DkResHandle, 32> texturas{};
+     uint32_t n_texturas = 0;
+     DkGpuAddr ubo[3] = {};
++    DkGpuAddr ubo_manuales = 0;
++    std::array<DkGpuAddr, 4> storage_vs{};
++    std::array<uint32_t, 4> storage_vs_bytes{};
+   } g_;
+   // The deferred sky: its whole state as the draw left it in g_, and what g_ does not hold.
+   struct CieloDk {
+diff --git a/src/ui/deko3d/presentador.cpp b/src/ui/deko3d/presentador.cpp
+index e17f0ce..478ac9f 100644
+--- a/src/ui/deko3d/presentador.cpp
++++ b/src/ui/deko3d/presentador.cpp
+@@ -190,7 +190,7 @@ void RasterizarContador(const char* texto, uint8_t* destino) {
+ // ---- The overlay (rex/ui/superposicion.h): a game's options menu, a few lines in the same dot font
+ 
+ constexpr uint32_t kMenuColumnas = 54;  // condemned-nx sdk-patches/0024: room for a graphics options menu
+-constexpr uint32_t kMenuFilas = 24;
++constexpr uint32_t kMenuFilas = 30;
+ constexpr uint32_t kMenuAncho = (kMenuColumnas + 2) * 6;  // a character of margin each side
+ constexpr uint32_t kMenuAlto = (kMenuFilas + 1) * 9;      // half a line of margin above and below
+ 
+diff --git a/src/x360/deko/destinos.cpp b/src/x360/deko/destinos.cpp
+index e37f8df..644c862 100644
+--- a/src/x360/deko/destinos.cpp
++++ b/src/x360/deko/destinos.cpp
+@@ -482,10 +482,14 @@ layout(binding = 0) uniform sampler2D origen;
+ layout(binding = 1) uniform usampler2D estencil;
+ layout(std140, binding = 0) uniform Copia {
+   ivec4 desplazamiento;
++  vec4 escala;
++  ivec4 limites;
+ } copia;
+ layout(location = 0) out vec4 color;
+ void main() {
+-  ivec2 p = ivec2(gl_FragCoord.xy) + copia.desplazamiento.xy;
++  ivec2 p = copia.escala.x > 0.0
++      ? clamp(ivec2(floor(gl_FragCoord.xy * copia.escala.xy + copia.escala.zw)), copia.limites.xy, copia.limites.zw)
++      : ivec2(gl_FragCoord.xy) + copia.desplazamiento.xy;
+   uint z = uint(clamp(texelFetch(origen, p, 0).r, 0.0, 1.0) * 16777215.0 + 0.5);
+   uint s = texelFetch(estencil, p, 0).r & 0xFFu;
+   color = vec4(float(s), float(z & 0xFFu), float((z >> 8) & 0xFFu), float(z >> 16)) / 255.0;
+@@ -792,8 +796,9 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
+                         bool bytes_profundidad, float escala_origen) {
+   const bool z = destino.profundidad;
+   const bool escalada = escala_origen != 1.0f;
+-  if (escalada && (modos_signo || bytes_profundidad ||
+-                   !(z ? fs_copia_profundidad_escalada_valido_ : fs_copia_color_escalada_valido_))) {
++  if (escalada && (modos_signo ||
++                   (!bytes_profundidad &&
++                    !(z ? fs_copia_profundidad_escalada_valido_ : fs_copia_color_escalada_valido_)))) {
+     return false;  // the caller blits it (color) or copies it unscaled (depth)
+   }
+   if (!vs_salida_valido_ || !(z ? fs_copia_profundidad_valido_ : fs_copia_color_valido_) ||
+@@ -811,8 +816,7 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
+   std::memcpy(ubo.cpu, desplazamiento, sizeof(desplazamiento));
+   if (modos_signo) {
+     std::memcpy(ubo.cpu + sizeof(desplazamiento), modos_signo, 4 * sizeof(int32_t));
+-  }
+-  if (escalada) {
++  } else if (escalada) {
+     // The destination pixel at (dx, dy) + i is the guest's (x0, y0) + i, which the scaled target holds at that times
+     // the scale.
+     const float escala[4] = {escala_origen, escala_origen, (float(x0) - float(dx)) * escala_origen,
+@@ -826,6 +830,8 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
+                                  std::max(sy0 + 1, int32_t(std::floor(float(y0 + alto) * escala_origen + 0.5f))));
+     const int32_t limites[4] = {sx0, sy0, sx1 - 1, sy1 - 1};
+     std::memcpy(ubo.cpu + sizeof(desplazamiento) + sizeof(escala), limites, sizeof(limites));
++  } else {
++    std::memset(ubo.cpu + sizeof(desplazamiento), 0, 32);
+   }
+   const uint32_t ranura = VistaDe(origen, 0x688, z || bytes_profundidad ? 0 /* RRRR */ : 0x688);
+   const uint32_t ranura_estencil = bytes_profundidad ? VistaDe(origen, 0x688, 0, DkImageFormat_None, true) : 0;
+@@ -885,14 +891,14 @@ bool RenderDk::Copiar3D(const ImagenDk& origen, uint32_t x0, uint32_t y0, uint32
+   dkCmdBufBindDepthStencilState(cmd, &ds);
+   dkCmdBufBindVtxAttribState(cmd, nullptr, 0);
+   dkCmdBufBindVtxBufferState(cmd, nullptr, 0);
+-  const bool usar_fsr = escalada && !z && fsr_activo_ && fs_copia_color_fsr_valido_;
+-  const DkShader* shaders[2] = {&vs_salida_, escalada && z       ? &fs_copia_profundidad_escalada_
++  const bool usar_fsr = escalada && !z && !bytes_profundidad && fsr_activo_ && fs_copia_color_fsr_valido_;
++  const DkShader* shaders[2] = {&vs_salida_, bytes_profundidad   ? &fs_bytes_profundidad_
++                                             : escalada && z       ? &fs_copia_profundidad_escalada_
+                                              : usar_fsr            ? &fs_copia_color_fsr_
+                                              : escalada            ? &fs_copia_color_escalada_
+                                              : z                   ? &fs_copia_profundidad_
+-                                             : bytes_profundidad ? &fs_bytes_profundidad_
+-                                             : modos_signo       ? &fs_copia_signo_
+-                                                                 : &fs_copia_color_};
++                                             : modos_signo         ? &fs_copia_signo_
++                                                                   : &fs_copia_color_};
+   dkCmdBufBindShaders(cmd, DkStageFlag_GraphicsMask, shaders, 2);
+   dkCmdBufBindUniformBuffer(cmd, DkStage_Fragment, 0, ubo.gpu, 256);
+   dkCmdBufBindTexture(cmd, DkStage_Fragment, 0, dkMakeTextureHandle(ranura, 0));
+@@ -1661,7 +1667,8 @@ void RenderDk::HacerBorradoPendiente(ImagenDk& destino) {
+ }
+ 
+ void RenderDk::HacerBytesProfundidad(const ImagenDk& profundidad, uint32_t base, const ImagenDk& resuelta, int32_t x0,
+-                                     int32_t y0, uint32_t ancho, uint32_t alto, uint32_t dx, uint32_t dy) {
++                                     int32_t y0, uint32_t ancho, uint32_t alto, uint32_t dx, uint32_t dy,
++                                     float escala_origen) {
+   BytesProfundidad& b = bytes_profundidad_[base];
+   b.version = UINT64_MAX;
+   const bool nueva = !b.imagen.viva || b.imagen.ancho != resuelta.ancho || b.imagen.alto != resuelta.alto;
+@@ -1681,9 +1688,10 @@ void RenderDk::HacerBytesProfundidad(const ImagenDk& profundidad, uint32_t base,
+   if (nueva && int32_t(dx) == x0 && int32_t(dy) == y0) {
+     // New: all the target holds, at the same place (a partial resolve leaves the rest as an earlier one had it).
+     ok = Copiar3D(profundidad, 0, 0, std::min(profundidad.ancho, b.imagen.ancho),
+-                  std::min(profundidad.alto, b.imagen.alto), b.imagen, 0, 0, nullptr, true);
++                  std::min(profundidad.alto, b.imagen.alto), b.imagen, 0, 0, nullptr, true, escala_origen);
+   } else {
+-    ok = Copiar3D(profundidad, uint32_t(x0), uint32_t(y0), ancho, alto, b.imagen, dx, dy, nullptr, true);
++    ok = Copiar3D(profundidad, uint32_t(x0), uint32_t(y0), ancho, alto, b.imagen, dx, dy, nullptr, true,
++                  escala_origen);
+   }
+   if (ok) {
+     b.version = resuelta.version + 1;  // CopiarProfundidad counts this resolve right after
+@@ -1905,12 +1913,12 @@ void RenderDk::CopiarProfundidad(const RegistrosCopia& reg, uint32_t pitch, bool
+   }
+   HacerBorradoPendiente(*profundidad);
+   CompletarBanda(*profundidad, uint32_t(std::max(y1, 0)), false, 0);
++  const float escala_origen = EscalaDePitch(pitch);  // drawn at a lower internal resolution (FijarEscalaRender)
+   // Read as color bytes somewhere (BytesProfundidad): made now, from the target, with the version this resolve gets.
+   if (bases_bytes_profundidad_.count(base)) {
+-    HacerBytesProfundidad(*profundidad, base, resuelta->imagen, x0, y0, ancho, alto, dx, dy);
++    HacerBytesProfundidad(*profundidad, base, resuelta->imagen, x0, y0, ancho, alto, dx, dy, escala_origen);
+   }
+   const bool sin_copia = REXCVAR_GET(nfsmw_nativo_resolver_sin_copia);  // read each time: the game can switch it (ds2 safe mode)
+-  const float escala_origen = EscalaDePitch(pitch);  // drawn at a lower internal resolution (FijarEscalaRender)
+   const bool entero = escala_origen == 1.0f && x0 == 0 && y0 == 0 && dx == 0 && dy == 0 && ancho == profundidad->ancho &&
+                       alto == profundidad->alto && resuelta->imagen.ancho == profundidad->ancho &&
+                       resuelta->imagen.alto == profundidad->alto && resuelta->imagen.formato == profundidad->formato;
+diff --git a/src/x360/deko/dibujos.cpp b/src/x360/deko/dibujos.cpp
+index bf478e0..1e10d06 100644
+--- a/src/x360/deko/dibujos.cpp
++++ b/src/x360/deko/dibujos.cpp
+@@ -556,6 +556,13 @@ bool RenderDk::CalcularEntrada(const PeticionDibujo& p, EntradaVerticesDk& entra
+       m.remapeo = CodigoRemapeo(original, d1 & 0xFFF);
+       m.con_signo = (d1 >> 12) & 0x1;
+       m.entero = (d1 >> 13) & 0x1;
++      if (m.k < 16) {
++        entrada.descriptores_manuales[m.k * 4 + 0] =
++            b | (m.formato << 8) | (uint32_t(m.con_signo) << 16) | (uint32_t(m.entero) << 17);
++        entrada.descriptores_manuales[m.k * 4 + 1] = m.offset;
++        entrada.descriptores_manuales[m.k * 4 + 2] = m.zancada;
++        entrada.descriptores_manuales[m.k * 4 + 3] = m.remapeo;
++      }
+       entrada.manuales.push_back(m);
+       continue;
+     }
+@@ -1892,34 +1899,52 @@ bool RenderDk::Dibujar(const PeticionDibujo& p) {
+           direccion + bytes > kMemoriaFisica) {
+         return Rechazar(27, "bufer de vertices leido por el shader invalido o demasiado grande");
+       }
+-      const deko::Subida s = nucleo_.Reservar(bytes, 16);
+-      if (!s) {
+-        return Rechazar(13, "sin sitio en el anillo de subida");
++      const uint8_t* datos = memoria_->TranslatePhysical(uint32_t(direccion));
++      const xenos::Endian orden = static_cast<xenos::Endian>(d1 & 0x3);
++      DkGpuAddr gpu = 0;
++      if (geometria_.activo()) {
++        const deko::AlmacenGeometria::Resultado en_almacen = geometria_.Buscar(
++            datos, bytes, uint64_t(orden), bytes,
++            [&](uint8_t* destino, uint32_t&, uint32_t&) { CopiarVertices(TrabajoCopia{datos, destino, bytes / 4, orden}); });
++        if (en_almacen.gpu) {
++          geometria_.Usar(en_almacen.entrada, trabajo_);
++          gpu = en_almacen.gpu;
++        }
+       }
+-      CopiarVertices(TrabajoCopia{memoria_->TranslatePhysical(uint32_t(direccion)), s.cpu, bytes / 4,
+-                                  static_cast<xenos::Endian>(d1 & 0x3)});
+-      dkCmdBufBindStorageBuffer(cmd, DkStage_Vertex, uint32_t(b), s.gpu, bytes);
+-    }
+-    const deko::Subida descriptores = nucleo_.Reservar(256, DK_UNIFORM_BUF_ALIGNMENT);
+-    if (!descriptores) {
+-      return Rechazar(13, "sin sitio en el anillo de subida");
+-    }
+-    std::array<uint32_t, 64> v{};
+-    for (const EntradaVerticesDk::Manual& m : entrada->manuales) {
+-      if (m.k >= 16) {
+-        continue;
++      if (!gpu) {
++        const uint64_t clave = uint64_t(reinterpret_cast<uintptr_t>(datos));
++        uint64_t ya = 0;
++        if (dedupe_.Buscar(clave, bytes, uint32_t(orden), ya)) {
++          gpu = DkGpuAddr(ya);
++        } else {
++          const deko::Subida s = nucleo_.Reservar(bytes, 16);
++          if (!s) {
++            return Rechazar(13, "sin sitio en el anillo de subida");
++          }
++          CopiarVertices(TrabajoCopia{datos, s.cpu, bytes / 4, orden});
++          dedupe_.Anotar(clave, bytes, uint32_t(orden), uint64_t(s.gpu));
++          gpu = s.gpu;
++        }
+       }
+-      uint32_t b = 0;
+-      while (entrada->ranuras_manuales[b] != m.ranura) {
+-        ++b;
++      if (g_.storage_vs[b] != gpu || g_.storage_vs_bytes[b] != bytes) {
++        dkCmdBufBindStorageBuffer(cmd, DkStage_Vertex, uint32_t(b), gpu, bytes);
++        g_.storage_vs[b] = gpu;
++        g_.storage_vs_bytes[b] = bytes;
+       }
+-      v[m.k * 4 + 0] = b | (m.formato << 8) | (uint32_t(m.con_signo) << 16) | (uint32_t(m.entero) << 17);
+-      v[m.k * 4 + 1] = m.offset;
+-      v[m.k * 4 + 2] = m.zancada;
+-      v[m.k * 4 + 3] = m.remapeo;
+     }
+-    std::memcpy(descriptores.cpu, v.data(), sizeof(v));
+-    dkCmdBufBindUniformBuffer(cmd, DkStage_Vertex, 3, descriptores.gpu, 256);
++    if (entrada->descriptores_trabajo != trabajo_ || !entrada->descriptores_gpu) {
++      const deko::Subida descriptores = nucleo_.Reservar(256, DK_UNIFORM_BUF_ALIGNMENT);
++      if (!descriptores) {
++        return Rechazar(13, "sin sitio en el anillo de subida");
++      }
++      std::memcpy(descriptores.cpu, entrada->descriptores_manuales.data(), 256);
++      entrada->descriptores_trabajo = trabajo_;
++      entrada->descriptores_gpu = descriptores.gpu;
++    }
++    if (g_.ubo_manuales != entrada->descriptores_gpu) {
++      dkCmdBufBindUniformBuffer(cmd, DkStage_Vertex, 3, entrada->descriptores_gpu, 256);
++      g_.ubo_manuales = entrada->descriptores_gpu;
++    }
+   }
+   cortar_etapa(3);
+   DkGpuAddr dir_indices = 0;
+diff --git a/src/x360/deko/texturas.cpp b/src/x360/deko/texturas.cpp
+index d2c8d4b..5b14c71 100644
+--- a/src/x360/deko/texturas.cpp
++++ b/src/x360/deko/texturas.cpp
+@@ -32,6 +32,10 @@ REXCVAR_DEFINE_INT32(nfsmw_nativo_anisotropico, 0, "NFSMW",
+                      "2, 4, 8 o 16 = mas nitido de lado, algo mas de GPU")
+     .range(0, 16)
+     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
++REXCVAR_DEFINE_DOUBLE(nfsmw_nativo_lod_bias, 0.0, "NFSMW",
++                      "Mipmap LOD bias for linear mipmapped world textures (-1.0 sharper .. +1.5 faster, default 0.0)")
++    .range(-1.0, 1.5)
++    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+ REXCVAR_DEFINE_INT32(nfsmw_nativo_texturas_mb_max, 512, "NFSMW",
+                      "Renderizador nativo: MB de la cache de texturas antes de soltar las que no se usan desde hace "
+                      "120 fotogramas (hasta quedar en el 75 %)")
+@@ -459,9 +463,14 @@ uint32_t RenderDk::SamplerDe(const uint32_t* f, bool puntual) {
+     }
+   }
+   static const uint32_t aniso = uint32_t(std::max(0, int32_t(REXCVAR_GET(nfsmw_nativo_anisotropico))));
+-  if (aniso > 1 && s.minFilter == DkFilter_Linear && s.mipFilter == DkMipFilter_Linear &&
+-      s.lodClampMax > s.lodClampMin) {
+-    s.maxAnisotropy = float(std::min(aniso, 16u));
++  static const float sesgo_lod = float(REXCVAR_GET(nfsmw_nativo_lod_bias));
++  if (s.minFilter == DkFilter_Linear && s.mipFilter == DkMipFilter_Linear && s.lodClampMax > s.lodClampMin) {
++    if (aniso > 1) {
++      s.maxAnisotropy = float(std::min(aniso, 16u));
++    }
++    if (sesgo_lod != 0.0f) {
++      s.lodBias = sesgo_lod;
++    }
+   }
+   const uint32_t ranura = siguiente_sampler_++;
+   DkSamplerDescriptor d;

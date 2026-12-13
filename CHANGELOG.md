@@ -4,6 +4,31 @@ Every fix made while bringing Condemned 2: Bloodshot up on the Switch, newest fi
 the console, what caused it and where the fix lives. SDK fixes are patches in `condemned2/sdk-patches/`, applied in
 order on top of `rexglue-sdk-nx`.
 
+## 0.2.4
+
+### Performance optimizations (stock clocks)
+- **Manual vertex buffer and descriptor UBO caching**: routed shader-fetched vertex storage buffers
+  (`entrada->ranuras_manuales`) through `AlmacenGeometria` and per-work deduplication, expanded the geometry cache to
+  96 MB (`nfsmw_dk_geometria_mb = 96`), and precomputed the manual vertex descriptor UBO once per vertex layout instead
+  of rebuilding and re-uploading it every draw.
+- **Disabled unused GPU-to-CPU readbacks**: `nfsmw_nativo_leer_resueltas_texels = 0` by default to avoid unneeded
+  small-target readback stalls and transfer barriers.
+- **Scaled depth-as-bytes resolve fix**: `kFsBytesProfundidad` and `HacerBytesProfundidad` now scale depth/stencil
+  sample coordinates when internal resolution is below 720P, keeping depth-of-field and depth-based effects aligned.
+- `sdk-patches/0032-perf-manual-vbo-cache-and-scaled-depth.patch`: manual VBO caching, precomputed descriptor UBO,
+  scaled `kFsBytesProfundidad`, texture LOD bias (`nfsmw_nativo_lod_bias`), 30 menu rows.
+
+### Graphics options and stock-clock defaults
+- **Stock-clock defaults**: handheld GPU defaults to **307 MHz (stock)** and CPU to **STOCK**, with **540P**,
+  **FSR 1.0 (SOFT)**, **MODEL LOD MEDIUM**, and **MOTION BLUR OFF**. Delete any existing `c2_opciones.toml` (or save
+  new choices from the menu) to apply the new defaults.
+- **RESOLUTION**: added **504P** and **480P** (alongside 720P, 630P, 600P, 540P).
+- **FSR SHARPNESS** (`c2_fsr_nitidez`): SOFT, BALANCED, MEDIUM, SHARP.
+- **VIEW DISTANCE** (`c2_distancia_vision`): live `FarZ` control (100% down to 25%).
+- **MODEL LOD** (`c2_modelo_lod`): live `ModelLODDistanceScale` presets (ULTRA to VERY LOW).
+- **TEXTURE LOD** (`nfsmw_nativo_lod_bias`): mipmap LOD bias (-0.5 to +1.0, applies at next start).
+- **BLOOM** (`c2_bloom`): toggles `k_fBleachBypass_Bloom` in the composite pass.
+
 ## 0.2.3
 
 ### Achievement names

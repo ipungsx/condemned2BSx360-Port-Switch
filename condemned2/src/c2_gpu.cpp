@@ -84,6 +84,7 @@
 
 REXCVAR_DECLARE(bool, c2_grano_pelicula);      // c2_menu.cpp
 REXCVAR_DECLARE(bool, c2_profundidad_campo);   // c2_menu.cpp
+REXCVAR_DECLARE(bool, c2_bloom);               // c2_menu.cpp
 REXCVAR_DECLARE(bool, c2_nitidez);             // c2_menu.cpp
 REXCVAR_DECLARE(bool, c2_mosaico_unico);       // c2_menu.cpp
 REXCVAR_DECLARE(bool, c2_desenfoque_movimiento);  // c2_menu.cpp
@@ -91,6 +92,8 @@ REXCVAR_DECLARE(bool, c2_sombras);             // c2_menu.cpp
 REXCVAR_DECLARE(int32_t, c2_resolucion);       // c2_menu.cpp
 REXCVAR_DECLARE(bool, c2_fsr);                 // c2_menu.cpp
 REXCVAR_DECLARE(double, c2_fsr_nitidez);       // c2_menu.cpp
+REXCVAR_DECLARE(int32_t, c2_distancia_vision); // c2_menu.cpp
+REXCVAR_DECLARE(int32_t, c2_modelo_lod);       // c2_menu.cpp
 REXCVAR_DECLARE(bool, switch_captura_pedida);  // ZL + ZR + Down (sdk/src/input/switch/switch_input_driver.cpp)
 REXCVAR_DECLARE(bool, switch_volcado_pedido);  // ZL + ZR + Left: every resolved texture of the next frame
 REXCVAR_DECLARE(bool, switch_omitir_pedido);   // ZL + ZR + Right: next draw-skipping mode (SkipMode)
@@ -1479,7 +1482,41 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
     const bool una_pasada = mosaico_pitch_ && REXCVAR_GET(c2_mosaico_unico) && swaps_ <= mosaico_swap_visto_ + 1;
     destinos_->FijarEscalaRender(una_pasada && escala < 1.0f ? mosaico_ancho_ : 0, escala);
     destinos_->FijarFsr(REXCVAR_GET(c2_fsr), float(REXCVAR_GET(c2_fsr_nitidez)));
+    AplicarOpcionesJuego();
   }
+
+  // Live LithTech engine console variables in default.xex (retail 534507EF):
+  //   FarZ                  struct @ 0x82925E00 (vtable 0x82092714), float value @ 0x82925E14 (default 10000.0)
+  //   ModelLODDistanceScale struct @ 0x82925EA8 (vtable 0x82092714), float value @ 0x82925EBC (default 1.0)
+  void AplicarOpcionesJuego() {
+    if (!memory_) return;
+    static constexpr uint32_t kVtableCvar = 0x82092714u;
+    static constexpr uint32_t kFarZStruct = 0x82925E00u;
+    static constexpr uint32_t kFarZVal = 0x82925E14u;
+    static constexpr uint32_t kModelLodStruct = 0x82925EA8u;
+    static constexpr uint32_t kModelLodVal = 0x82925EBCu;
+    auto escribir_float = [&](uint32_t va_struct, uint32_t va_val, float valor) {
+      auto* vt = memory_->TranslateVirtual<const uint8_t*>(va_struct);
+      auto* dst = memory_->TranslateVirtual<uint8_t*>(va_val);
+      if (!vt || !dst || Be32(vt) != kVtableCvar) return;
+      uint32_t bits = 0;
+      std::memcpy(&bits, &valor, 4);
+      const uint32_t be = __builtin_bswap32(bits);
+      std::memcpy(dst, &be, 4);
+    };
+    const int32_t dist = REXCVAR_GET(c2_distancia_vision);
+    if (dist != ultimo_distancia_vision_) {
+      escribir_float(kFarZStruct, kFarZVal, float(dist));
+      ultimo_distancia_vision_ = dist;
+    }
+    const int32_t lod = REXCVAR_GET(c2_modelo_lod);
+    if (lod != ultimo_modelo_lod_) {
+      escribir_float(kModelLodStruct, kModelLodVal, float(lod) / 100.0f);
+      ultimo_modelo_lod_ = lod;
+    }
+  }
+  int32_t ultimo_distancia_vision_ = 10000;
+  int32_t ultimo_modelo_lod_ = 100;
 
   // ---- Options-menu settings that leave whole passes out (c2_menu.cpp), for frame rate.
   //
@@ -2106,7 +2143,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
   //   sharpen        oC0 = (4 * colour - 4 neighbours) * k_fSharpen + colour
   static constexpr uint32_t kRegConstantesPs = 0x4400;  // PS c0: the second half of the 512 float constants
   static constexpr size_t kMaxConstantesOpcion = 4;
-  enum : uint8_t { kOpGrano = 0, kOpProfundidad = 1, kOpNitidez = 2 };
+  enum : uint8_t { kOpGrano = 0, kOpProfundidad = 1, kOpNitidez = 2, kOpBloom = 3 };
   struct ConstanteOpcion {
     uint8_t opcion;
     uint16_t registro;
@@ -2116,6 +2153,7 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       case kOpGrano: return !REXCVAR_GET(c2_grano_pelicula);
       case kOpProfundidad: return !REXCVAR_GET(c2_profundidad_campo);
       case kOpNitidez: return !REXCVAR_GET(c2_nitidez);
+      case kOpBloom: return !REXCVAR_GET(c2_bloom);
       default: return false;
     }
   }
@@ -2144,6 +2182,8 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
         opcion = kOpProfundidad;
       } else if (s == "k_fSharpen") {
         opcion = kOpNitidez;
+      } else if (s == "k_fBleachBypass_Bloom") {
+        opcion = kOpBloom;
       }
       if (opcion != 0xFF && v.size() < kMaxConstantesOpcion) v.push_back({opcion, uint16_t(registro)});
     }
@@ -2158,7 +2198,10 @@ class RingGraphicsSystem final : public rex::system::IGraphicsSystem {
       v = LeerConstantesOpcion(juego->normalizado.empty() ? juego->original : juego->normalizado);
       for (const ConstanteOpcion& c : v) {
         REXLOG_INFO("[gpu] menu de opciones: PS {:016X} c{} = {}", juego->huella, c.registro,
-                    c.opcion == kOpGrano ? "grano" : c.opcion == kOpProfundidad ? "profundidad de campo" : "nitidez");
+                    c.opcion == kOpGrano        ? "grano"
+                    : c.opcion == kOpProfundidad ? "profundidad de campo"
+                    : c.opcion == kOpBloom       ? "bloom"
+                                                 : "nitidez");
       }
     }
     return constantes_opcion_.emplace(ps, std::move(v)).first->second;

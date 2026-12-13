@@ -36,22 +36,29 @@
 REXCVAR_DEFINE_BOOL(c2_fxaa, false, "C2", "FXAA in the output pass (options menu)");
 REXCVAR_DEFINE_BOOL(c2_grano_pelicula, true, "C2", "The film grain of the composite pass (options menu)");
 REXCVAR_DEFINE_BOOL(c2_profundidad_campo, true, "C2", "The depth of field blur (options menu)");
+REXCVAR_DEFINE_BOOL(c2_bloom, true, "C2", "The bloom glow of the composite pass (options menu)");
 REXCVAR_DEFINE_BOOL(c2_nitidez, true, "C2", "The game's sharpen pass (options menu)");
-REXCVAR_DEFINE_BOOL(c2_desenfoque_movimiento, true, "C2",
+REXCVAR_DEFINE_BOOL(c2_desenfoque_movimiento, false, "C2",
                     "Motion blur (options menu). false = its velocity pass (the scene drawn a second time at 320x180) "
                     "and the blur left out: higher frame rate");
 REXCVAR_DEFINE_BOOL(c2_sombras, true, "C2",
                     "The stencil shadow volumes (options menu). false = no dynamic shadows: higher frame rate");
-REXCVAR_DEFINE_INT32(c2_resolucion, 720, "C2",
-                     "Internal resolution of the 3D scene in lines (options menu): 720, 630, 600 or 540. Below 720 the "
-                     "scene is drawn smaller and upscaled to 1280x720: higher frame rate. Needs c2_mosaico_unico")
+REXCVAR_DEFINE_INT32(c2_resolucion, 540, "C2",
+                     "Internal resolution of the 3D scene in lines (options menu): 720, 630, 600, 540, 504 or 480. "
+                     "Below 720 the scene is drawn smaller and upscaled to 1280x720: higher frame rate. Needs c2_mosaico_unico")
     .range(360, 720);
 REXCVAR_DEFINE_BOOL(c2_fsr, true, "C2",
                     "AMD FidelityFX Super Resolution 1.0 (EASU + RCAS) when internal resolution is below 720p "
                     "(options menu). false = bilinear");
-REXCVAR_DEFINE_DOUBLE(c2_fsr_nitidez, 0.2, "C2",
-                      "FSR 1.0 RCAS sharpening attenuation in stops (0.0 sharpest .. 2.0 softest, default 0.2)")
+REXCVAR_DEFINE_DOUBLE(c2_fsr_nitidez, 0.6, "C2",
+                      "FSR 1.0 RCAS sharpening attenuation in stops (0.0 sharpest .. 2.0 softest, default 0.6 soft)")
     .range(0.0, 2.0);
+REXCVAR_DEFINE_INT32(c2_distancia_vision, 10000, "C2",
+                     "Camera far clip plane FarZ (options menu): 10000 (100%) down to 2500 (25%)")
+    .range(2000, 10000);
+REXCVAR_DEFINE_INT32(c2_modelo_lod, 150, "C2",
+                     "Model LOD distance scale in percent (options menu): 75 ultra, 100 high, 150 medium, 225 low, 350 very low")
+    .range(50, 400);
 REXCVAR_DEFINE_BOOL(c2_mosaico_unico, true, "C2",
                     "The scene in one pass instead of the Xbox 360's two EDRAM tiles (options menu): half the draws, "
                     "no seam between the halves. false = two tiles as on the console");
@@ -61,9 +68,10 @@ REXCVAR_DEFINE_INT32(c2_gamma, 100, "C2", "Gamma in the output pass in hundredth
 
 REXCVAR_DECLARE(int32_t, c2_gpu_portatil_mhz);        // c2_app.h
 REXCVAR_DECLARE(int32_t, c2_cpu_mhz);                 // c2_app.h
-REXCVAR_DECLARE(int32_t, nfsmw_nativo_anisotropico);   // sdk/src/x360/deko/texturas.cpp
-REXCVAR_DECLARE(double, input_vibracion_fuerza);        // sdk/src/input/switch/switch_input_driver.cpp
-REXCVAR_DECLARE(bool, switch_contador_fps);              // sdk/src/input/switch/switch_input_driver.cpp
+REXCVAR_DECLARE(int32_t, nfsmw_nativo_anisotropico);  // sdk/src/x360/deko/texturas.cpp
+REXCVAR_DECLARE(double, nfsmw_nativo_lod_bias);       // sdk/src/x360/deko/texturas.cpp
+REXCVAR_DECLARE(double, input_vibracion_fuerza);      // sdk/src/input/switch/switch_input_driver.cpp
+REXCVAR_DECLARE(bool, switch_contador_fps);           // sdk/src/input/switch/switch_input_driver.cpp
 
 namespace c2::menu {
 namespace {
@@ -109,15 +117,14 @@ std::vector<Fila>& Filas() {
     // The handheld GPU clock: up to 460 MHz through Horizon's own profiles (not an overclock); 614 and 768 MHz (the
     // docked rate) only with sys-clk / Horizon OC installed. Docked is always 768 MHz.
     f.push_back({"GPU (HANDHELD)", "c2_gpu_portatil_mhz",
-                 {"307 MHZ", "384 MHZ", "460 MHZ", "614 MHZ (SYS-CLK)", "768 MHZ (SYS-CLK)"},
+                 {"307 MHZ (STOCK)", "384 MHZ", "460 MHZ", "614 MHZ (SYS-CLK)", "768 MHZ (SYS-CLK)"},
                  {"0", "384", "460", "614", "768"},
                  [] { return Cercano({0, 384, 460, 614, 768}, REXCVAR_GET(c2_gpu_portatil_mhz)); },
                  [](size_t i) {
                    static constexpr int32_t kMhz[] = {0, 384, 460, 614, 768};
                    REXCVAR_SET(c2_gpu_portatil_mhz, kMhz[i]);
                  }, true});
-    // The CPU clock: the game is CPU-bound on the Switch (its main thread uses a whole core), so this is where the frame
-    // rate comes from. Applied at once (sys-clk / Horizon OC override when present, clkrst otherwise).
+    // The CPU clock: applied at once (sys-clk / Horizon OC override when present, clkrst otherwise).
     f.push_back({"CPU", "c2_cpu_mhz", {"STOCK", "1224 MHZ", "1428 MHZ", "1581 MHZ", "1785 MHZ"},
                  {"0", "1224", "1428", "1581", "1785"},
                  [] { return Cercano({0, 1224, 1428, 1581, 1785}, REXCVAR_GET(c2_cpu_mhz)); },
@@ -133,22 +140,12 @@ std::vector<Fila>& Filas() {
     f.push_back({"SCENE RENDERING", "c2_mosaico_unico", {"TWO TILES", "ONE PASS"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_mosaico_unico)); },
                  [](size_t i) { REXCVAR_SET(c2_mosaico_unico, i == 1); }, false});
-    f.push_back({"TEXTURE FILTERING", "nfsmw_nativo_anisotropico", {"TRILINEAR", "2x", "4x", "8x", "16x"},
-                 {"0", "2", "4", "8", "16"},
-                 [] { return Cercano({0, 2, 4, 8, 16}, REXCVAR_GET(nfsmw_nativo_anisotropico)); },
-                 [](size_t i) { rex::cvar::SetFlagByName("nfsmw_nativo_anisotropico", std::array{"0", "2", "4", "8", "16"}[i]); },
-                 true});
-    f.push_back({"ANTI-ALIASING", "c2_fxaa", {"OFF", "FXAA"}, {"false", "true"},
-                 [] { return size_t(REXCVAR_GET(c2_fxaa)); }, [](size_t i) { REXCVAR_SET(c2_fxaa, i == 1); }, false});
-    f.push_back({"FILM GRAIN", "c2_grano_pelicula", {"OFF", "ON"}, {"false", "true"},
-                 [] { return size_t(REXCVAR_GET(c2_grano_pelicula)); },
-                 [](size_t i) { REXCVAR_SET(c2_grano_pelicula, i == 1); }, false});
     // The scene drawn at fewer lines and upscaled back (c2_gpu.cpp, AplicarResolucion); with ONE PASS only.
-    f.push_back({"RESOLUTION", "c2_resolucion", {"720P", "630P (FASTER)", "600P (FASTER)", "540P (FASTEST)"},
-                 {"720", "630", "600", "540"},
-                 [] { return Cercano({720, 630, 600, 540}, REXCVAR_GET(c2_resolucion)); },
+    f.push_back({"RESOLUTION", "c2_resolucion", {"720P", "630P", "600P", "540P", "504P", "480P"},
+                 {"720", "630", "600", "540", "504", "480"},
+                 [] { return Cercano({720, 630, 600, 540, 504, 480}, REXCVAR_GET(c2_resolucion)); },
                  [](size_t i) {
-                   static constexpr int32_t kLineas[] = {720, 630, 600, 540};
+                   static constexpr int32_t kLineas[] = {720, 630, 600, 540, 504, 480};
                    REXCVAR_SET(c2_resolucion, kLineas[i]);
                    if (i > 0) REXCVAR_SET(c2_mosaico_unico, true);  // it needs the single pass
                  },
@@ -157,6 +154,42 @@ std::vector<Fila>& Filas() {
     f.push_back({"UPSCALING", "c2_fsr", {"BILINEAR", "FSR 1.0"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_fsr)); },
                  [](size_t i) { REXCVAR_SET(c2_fsr, i == 1); }, false});
+    f.push_back({"FSR SHARPNESS", "c2_fsr_nitidez", {"SOFT", "BALANCED", "MEDIUM", "SHARP"},
+                 {"0.6", "0.3", "0.2", "0.0"},
+                 [] { return Cercano({0.6, 0.3, 0.2, 0.0}, REXCVAR_GET(c2_fsr_nitidez)); },
+                 [](size_t i) {
+                   static constexpr double kNitidez[] = {0.6, 0.3, 0.2, 0.0};
+                   REXCVAR_SET(c2_fsr_nitidez, kNitidez[i]);
+                 },
+                 false});
+    f.push_back({"VIEW DISTANCE", "c2_distancia_vision", {"100% (HIGH)", "75%", "50%", "35%", "25%"},
+                 {"10000", "7500", "5000", "3500", "2500"},
+                 [] { return Cercano({10000, 7500, 5000, 3500, 2500}, REXCVAR_GET(c2_distancia_vision)); },
+                 [](size_t i) {
+                   static constexpr int32_t kDist[] = {10000, 7500, 5000, 3500, 2500};
+                   REXCVAR_SET(c2_distancia_vision, kDist[i]);
+                 },
+                 false});
+    f.push_back({"MODEL LOD", "c2_modelo_lod", {"ULTRA", "HIGH", "MEDIUM", "LOW", "VERY LOW"},
+                 {"75", "100", "150", "225", "350"},
+                 [] { return Cercano({75, 100, 150, 225, 350}, REXCVAR_GET(c2_modelo_lod)); },
+                 [](size_t i) {
+                   static constexpr int32_t kLod[] = {75, 100, 150, 225, 350};
+                   REXCVAR_SET(c2_modelo_lod, kLod[i]);
+                 },
+                 false});
+    f.push_back({"TEXTURE FILTERING", "nfsmw_nativo_anisotropico", {"TRILINEAR", "2x", "4x", "8x", "16x"},
+                 {"0", "2", "4", "8", "16"},
+                 [] { return Cercano({0, 2, 4, 8, 16}, REXCVAR_GET(nfsmw_nativo_anisotropico)); },
+                 [](size_t i) { rex::cvar::SetFlagByName("nfsmw_nativo_anisotropico", std::array{"0", "2", "4", "8", "16"}[i]); },
+                 true});
+    f.push_back({"TEXTURE LOD", "nfsmw_nativo_lod_bias", {"SHARP (-0.5)", "NORMAL", "PERF (+0.5)", "MAX PERF (+1.0)"},
+                 {"-0.5", "0.0", "0.5", "1.0"},
+                 [] { return Cercano({-0.5, 0.0, 0.5, 1.0}, REXCVAR_GET(nfsmw_nativo_lod_bias)); },
+                 [](size_t i) { rex::cvar::SetFlagByName("nfsmw_nativo_lod_bias", std::array{"-0.5", "0.0", "0.5", "1.0"}[i]); },
+                 true});
+    f.push_back({"ANTI-ALIASING", "c2_fxaa", {"OFF", "FXAA"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(c2_fxaa)); }, [](size_t i) { REXCVAR_SET(c2_fxaa, i == 1); }, false});
     // Whole passes left out, for frame rate (c2_gpu.cpp, OmitidoPorOpciones).
     f.push_back({"MOTION BLUR", "c2_desenfoque_movimiento", {"OFF (FASTER)", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_desenfoque_movimiento)); },
@@ -164,9 +197,15 @@ std::vector<Fila>& Filas() {
     f.push_back({"SHADOWS", "c2_sombras", {"OFF (FASTER)", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_sombras)); },
                  [](size_t i) { REXCVAR_SET(c2_sombras, i == 1); }, false});
+    f.push_back({"BLOOM", "c2_bloom", {"OFF", "ON"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(c2_bloom)); },
+                 [](size_t i) { REXCVAR_SET(c2_bloom, i == 1); }, false});
     f.push_back({"DEPTH OF FIELD", "c2_profundidad_campo", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_profundidad_campo)); },
                  [](size_t i) { REXCVAR_SET(c2_profundidad_campo, i == 1); }, false});
+    f.push_back({"FILM GRAIN", "c2_grano_pelicula", {"OFF", "ON"}, {"false", "true"},
+                 [] { return size_t(REXCVAR_GET(c2_grano_pelicula)); },
+                 [](size_t i) { REXCVAR_SET(c2_grano_pelicula, i == 1); }, false});
     f.push_back({"SHARPEN", "c2_nitidez", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(c2_nitidez)); },
                  [](size_t i) { REXCVAR_SET(c2_nitidez, i == 1); }, false});
@@ -328,14 +367,16 @@ void CargarOpciones() {
   std::error_code ec;
   if (!std::filesystem::exists(Fichero(), ec)) return;
   rex::cvar::LoadConfig(Fichero());
-  REXLOG_INFO("c2: opciones de {} (CPU {} MHz, GPU portatil {} MHz, anisotropico {}, FXAA {}, grano {}, "
-              "profundidad de campo {}, nitidez {}, una pasada {}, resolucion {}p, FSR {}, desenfoque de movimiento {}, "
-              "sombras {}, brillo {}, gamma {})",
+  REXLOG_INFO("c2: opciones de {} (CPU {} MHz, GPU portatil {} MHz, anisotropico {}, lod_bias {:.1f}, FXAA {}, "
+              "bloom {}, grano {}, profundidad de campo {}, nitidez {}, una pasada {}, resolucion {}p, FSR {} ({:.1f}), "
+              "distancia {}, modelo_lod {}%, desenfoque de movimiento {}, sombras {}, brillo {}, gamma {})",
               Fichero().string(), REXCVAR_GET(c2_cpu_mhz), REXCVAR_GET(c2_gpu_portatil_mhz),
-              REXCVAR_GET(nfsmw_nativo_anisotropico), REXCVAR_GET(c2_fxaa), REXCVAR_GET(c2_grano_pelicula),
-              REXCVAR_GET(c2_profundidad_campo), REXCVAR_GET(c2_nitidez), REXCVAR_GET(c2_mosaico_unico),
-              REXCVAR_GET(c2_resolucion), REXCVAR_GET(c2_fsr), REXCVAR_GET(c2_desenfoque_movimiento),
-              REXCVAR_GET(c2_sombras), REXCVAR_GET(c2_brillo), REXCVAR_GET(c2_gamma));
+              REXCVAR_GET(nfsmw_nativo_anisotropico), REXCVAR_GET(nfsmw_nativo_lod_bias), REXCVAR_GET(c2_fxaa),
+              REXCVAR_GET(c2_bloom), REXCVAR_GET(c2_grano_pelicula), REXCVAR_GET(c2_profundidad_campo),
+              REXCVAR_GET(c2_nitidez), REXCVAR_GET(c2_mosaico_unico), REXCVAR_GET(c2_resolucion), REXCVAR_GET(c2_fsr),
+              REXCVAR_GET(c2_fsr_nitidez), REXCVAR_GET(c2_distancia_vision), REXCVAR_GET(c2_modelo_lod),
+              REXCVAR_GET(c2_desenfoque_movimiento), REXCVAR_GET(c2_sombras), REXCVAR_GET(c2_brillo),
+              REXCVAR_GET(c2_gamma));
 }
 
 void Instalar() {
