@@ -43,11 +43,11 @@ REXCVAR_DEFINE_BOOL(c2_desenfoque_movimiento, false, "C2",
                     "and the blur left out: higher frame rate");
 REXCVAR_DEFINE_BOOL(c2_sombras, true, "C2",
                     "The stencil shadow volumes (options menu). false = no dynamic shadows: higher frame rate");
-REXCVAR_DEFINE_INT32(c2_resolucion, 540, "C2",
+REXCVAR_DEFINE_INT32(c2_resolucion, 720, "C2",
                      "Internal resolution of the 3D scene in lines (options menu): 720, 630, 600, 540, 504 or 480. "
-                     "Below 720 the scene is drawn smaller and upscaled to 1280x720: higher frame rate. Needs c2_mosaico_unico")
+                     "Below 720 the scene is drawn smaller and upscaled to 1280x720. Needs c2_mosaico_unico")
     .range(360, 720);
-REXCVAR_DEFINE_BOOL(c2_fsr, true, "C2",
+REXCVAR_DEFINE_BOOL(c2_fsr, false, "C2",
                     "AMD FidelityFX Super Resolution 1.0 (EASU + RCAS) when internal resolution is below 720p "
                     "(options menu). false = bilinear");
 REXCVAR_DEFINE_DOUBLE(c2_fsr_nitidez, 0.6, "C2",

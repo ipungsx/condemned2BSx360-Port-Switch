@@ -112,8 +112,8 @@ Tekan **ZL + ZR + Minus** saat bermain. Atas/Bawah memilih baris, Kiri/Kanan men
 | CPU | STOCK (bawaan), 1224, 1428, 1581, 1785 MHz. Langsung berlaku. |
 | GPU (HANDHELD) | 307 MHz (STOCK, bawaan), 384, 460 MHz lewat profil Horizon; 614 dan 768 MHz lewat sys-clk / Horizon OC. Di dock selalu 768 MHz. |
 | SCENE RENDERING | ONE PASS (bawaan): adegan dirender sekali penuh. TWO TILES: dua tile seperti di Xbox 360. |
-| RESOLUTION | 720P, 630P, 600P, 540P (bawaan), 504P, atau 480P: adegan 3D dirender lebih kecil lalu diperbesar ke 1280x720. FPS naik. Butuh SCENE RENDERING = ONE PASS. |
-| UPSCALING | FSR 1.0 (bawaan, EASU + RCAS) atau BILINEAR untuk pembesaran saat RESOLUTION di bawah 720P. Tidak aktif pada 720P. |
+| RESOLUTION | 720P (bawaan), 630P, 600P, 540P, 504P, atau 480P: adegan 3D dirender lebih kecil lalu diperbesar ke 1280x720. Butuh SCENE RENDERING = ONE PASS. |
+| UPSCALING | BILINEAR (bawaan, FSR mati) atau FSR 1.0 (EASU + RCAS) untuk pembesaran saat RESOLUTION di bawah 720P. Tidak aktif pada 720P. |
 | FSR SHARPNESS | Tingkat penajaman RCAS FSR 1.0: SOFT (bawaan), BALANCED, MEDIUM, SHARP. |
 | VIEW DISTANCE | Jarak pandang kamera (`FarZ`): 100% (HIGH, bawaan), 75%, 50%, 35%, 25%. Langsung berlaku. |
 | MODEL LOD | Jarak pergantian detail model (`ModelLODDistanceScale`): ULTRA, HIGH, MEDIUM (bawaan), LOW, VERY LOW. Langsung berlaku. |

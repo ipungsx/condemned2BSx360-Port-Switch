@@ -19,9 +19,9 @@ order on top of `rexglue-sdk-nx`.
   scaled `kFsBytesProfundidad`, texture LOD bias (`nfsmw_nativo_lod_bias`), 30 menu rows.
 
 ### Graphics options and stock-clock defaults
-- **Stock-clock defaults**: handheld GPU defaults to **307 MHz (stock)** and CPU to **STOCK**, with **540P**,
-  **FSR 1.0 (SOFT)**, **MODEL LOD MEDIUM**, and **MOTION BLUR OFF**. Delete any existing `c2_opciones.toml` (or save
-  new choices from the menu) to apply the new defaults.
+- **Stock-clock defaults**: handheld GPU defaults to **307 MHz (stock)** and CPU to **STOCK**, with **720P**,
+  **UPSCALING BILINEAR (FSR OFF)**, **MODEL LOD MEDIUM**, and **MOTION BLUR OFF**. Delete any existing
+  `c2_opciones.toml` (or save new choices from the menu) to apply the new defaults.
 - **RESOLUTION**: added **504P** and **480P** (alongside 720P, 630P, 600P, 540P).
 - **FSR SHARPNESS** (`c2_fsr_nitidez`): SOFT, BALANCED, MEDIUM, SHARP.
 - **VIEW DISTANCE** (`c2_distancia_vision`): live `FarZ` control (100% down to 25%).
