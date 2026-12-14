@@ -65,9 +65,14 @@ REXCVAR_DEFINE_BOOL(c2_mosaico_unico, true, "C2",
 REXCVAR_DEFINE_INT32(c2_brillo, 0, "C2", "Brightness in the output pass, -5 to +5 (options menu)").range(-5, 5);
 REXCVAR_DEFINE_INT32(c2_gamma, 100, "C2", "Gamma in the output pass in hundredths, 80 to 120 (options menu)")
     .range(80, 120);
+REXCVAR_DEFINE_INT32(c2_idioma, 0, "C2",
+                     "Game language (options menu): 0 = AUTO (Switch system language), 1 = English, 4 = French, "
+                     "5 = Spanish, 6 = Italian")
+    .range(0, 6);
 
 REXCVAR_DECLARE(int32_t, c2_gpu_portatil_mhz);        // c2_app.h
 REXCVAR_DECLARE(int32_t, c2_cpu_mhz);                 // c2_app.h
+REXCVAR_DECLARE(uint32_t, user_language);             // sdk/src/kernel/xam/xam_user.cpp
 REXCVAR_DECLARE(int32_t, nfsmw_nativo_anisotropico);  // sdk/src/x360/deko/texturas.cpp
 REXCVAR_DECLARE(double, nfsmw_nativo_lod_bias);       // sdk/src/x360/deko/texturas.cpp
 REXCVAR_DECLARE(double, input_vibracion_fuerza);      // sdk/src/input/switch/switch_input_driver.cpp
@@ -240,6 +245,14 @@ std::vector<Fila>& Filas() {
     f.push_back({"FPS COUNTER", "switch_contador_fps", {"OFF", "ON"}, {"false", "true"},
                  [] { return size_t(REXCVAR_GET(switch_contador_fps)); },
                  [](size_t i) { REXCVAR_SET(switch_contador_fps, i == 1); }, false});
+    f.push_back({"LANGUAGE", "c2_idioma", {"AUTO (SWITCH)", "ENGLISH", "FRANCAIS", "ESPANOL", "ITALIANO"},
+                 {"0", "1", "4", "5", "6"},
+                 [] { return Cercano({0, 1, 4, 5, 6}, REXCVAR_GET(c2_idioma)); },
+                 [](size_t i) {
+                   static constexpr int32_t kIdiomas[] = {0, 1, 4, 5, 6};
+                   REXCVAR_SET(c2_idioma, kIdiomas[i]);
+                 },
+                 true});
     return f;
   }();
   return filas;
@@ -361,22 +374,67 @@ class Ganchos : public rex::x360::RenderHooks {
   }
 };
 
+uint32_t IdiomaSistema() {
+#if defined(__SWITCH__)
+  u64 codigo = 0;
+  SetLanguage idioma = SetLanguage_ENUS;
+  if (R_SUCCEEDED(setInitialize())) {
+    if (R_SUCCEEDED(setGetSystemLanguage(&codigo))) {
+      setMakeLanguage(codigo, &idioma);
+    }
+    setExit();
+  }
+  switch (idioma) {
+    case SetLanguage_FR:
+    case SetLanguage_FRCA: return 4;  // French
+    case SetLanguage_ES:
+    case SetLanguage_ES419: return 5;  // Spanish
+    case SetLanguage_IT: return 6;     // Italian
+    default: return 1;                 // English
+  }
+#else
+  return 1;
+#endif
+}
+
+const char* NombreIdioma(uint32_t id) {
+  switch (id) {
+    case 4: return "French";
+    case 5: return "Spanish";
+    case 6: return "Italian";
+    default: return "English";
+  }
+}
+
+void AplicarIdioma() {
+  const int32_t elegido = REXCVAR_GET(c2_idioma);
+  if (elegido == 0 && rex::cvar::GetFlagSource("user_language") != rex::cvar::Source::kDefault) {
+    return;  // respect explicit user_language override in c2.toml / CLI
+  }
+  const uint32_t id = (elegido == 1 || elegido == 4 || elegido == 5 || elegido == 6) ? uint32_t(elegido)
+                                                                                      : IdiomaSistema();
+  REXCVAR_SET(user_language, id);
+  REXLOG_INFO("c2: idioma {} ({}, c2_idioma={})", NombreIdioma(id), id, elegido);
+}
+
 }  // namespace
 
 void CargarOpciones() {
   std::error_code ec;
-  if (!std::filesystem::exists(Fichero(), ec)) return;
-  rex::cvar::LoadConfig(Fichero());
-  REXLOG_INFO("c2: opciones de {} (CPU {} MHz, GPU portatil {} MHz, anisotropico {}, lod_bias {:.1f}, FXAA {}, "
-              "bloom {}, grano {}, profundidad de campo {}, nitidez {}, una pasada {}, resolucion {}p, FSR {} ({:.1f}), "
-              "distancia {}, modelo_lod {}%, desenfoque de movimiento {}, sombras {}, brillo {}, gamma {})",
-              Fichero().string(), REXCVAR_GET(c2_cpu_mhz), REXCVAR_GET(c2_gpu_portatil_mhz),
-              REXCVAR_GET(nfsmw_nativo_anisotropico), REXCVAR_GET(nfsmw_nativo_lod_bias), REXCVAR_GET(c2_fxaa),
-              REXCVAR_GET(c2_bloom), REXCVAR_GET(c2_grano_pelicula), REXCVAR_GET(c2_profundidad_campo),
-              REXCVAR_GET(c2_nitidez), REXCVAR_GET(c2_mosaico_unico), REXCVAR_GET(c2_resolucion), REXCVAR_GET(c2_fsr),
-              REXCVAR_GET(c2_fsr_nitidez), REXCVAR_GET(c2_distancia_vision), REXCVAR_GET(c2_modelo_lod),
-              REXCVAR_GET(c2_desenfoque_movimiento), REXCVAR_GET(c2_sombras), REXCVAR_GET(c2_brillo),
-              REXCVAR_GET(c2_gamma));
+  if (std::filesystem::exists(Fichero(), ec)) {
+    rex::cvar::LoadConfig(Fichero());
+    REXLOG_INFO("c2: opciones de {} (CPU {} MHz, GPU portatil {} MHz, anisotropico {}, lod_bias {:.1f}, FXAA {}, "
+                "bloom {}, grano {}, profundidad de campo {}, nitidez {}, una pasada {}, resolucion {}p, FSR {} ({:.1f}), "
+                "distancia {}, modelo_lod {}%, desenfoque de movimiento {}, sombras {}, brillo {}, gamma {}, idioma {})",
+                Fichero().string(), REXCVAR_GET(c2_cpu_mhz), REXCVAR_GET(c2_gpu_portatil_mhz),
+                REXCVAR_GET(nfsmw_nativo_anisotropico), REXCVAR_GET(nfsmw_nativo_lod_bias), REXCVAR_GET(c2_fxaa),
+                REXCVAR_GET(c2_bloom), REXCVAR_GET(c2_grano_pelicula), REXCVAR_GET(c2_profundidad_campo),
+                REXCVAR_GET(c2_nitidez), REXCVAR_GET(c2_mosaico_unico), REXCVAR_GET(c2_resolucion), REXCVAR_GET(c2_fsr),
+                REXCVAR_GET(c2_fsr_nitidez), REXCVAR_GET(c2_distancia_vision), REXCVAR_GET(c2_modelo_lod),
+                REXCVAR_GET(c2_desenfoque_movimiento), REXCVAR_GET(c2_sombras), REXCVAR_GET(c2_brillo),
+                REXCVAR_GET(c2_gamma), REXCVAR_GET(c2_idioma));
+  }
+  AplicarIdioma();
 }
 
 void Instalar() {

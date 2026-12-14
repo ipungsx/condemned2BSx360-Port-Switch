@@ -128,6 +128,7 @@ Tekan **ZL + ZR + Minus** saat bermain. Atas/Bawah memilih baris, Kiri/Kanan men
 | SHARPEN | Pass penajaman dari game. |
 | BRIGHTNESS, GAMMA | Koreksi di pass keluaran. |
 | VIBRATION, FPS COUNTER | Getaran dan penghitung FPS. |
+| LANGUAGE | AUTO (SWITCH, bawaan — mengikuti bahasa sistem Switch), ENGLISH, FRANCAIS, ESPANOL, atau ITALIANO. Berlaku saat restart. |
 
 Efek BLOOM, FILM GRAIN, DEPTH OF FIELD, dan SHARPEN dimatikan dengan menolkan konstanta kekuatannya di shader game
 sendiri (dicari per shader dari tabel konstantanya), sehingga pass lain tidak tersentuh.

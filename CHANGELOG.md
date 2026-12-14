@@ -28,6 +28,8 @@ order on top of `rexglue-sdk-nx`.
 - **MODEL LOD** (`c2_modelo_lod`): live `ModelLODDistanceScale` presets (ULTRA to VERY LOW).
 - **TEXTURE LOD** (`nfsmw_nativo_lod_bias`): mipmap LOD bias (-0.5 to +1.0, applies at next start).
 - **BLOOM** (`c2_bloom`): toggles `k_fBleachBypass_Bloom` in the composite pass.
+- **LANGUAGE** (`c2_idioma`): AUTO (follows Switch system language, default), English, French, Spanish, or Italian
+  (applies at next start).
 
 ## 0.2.3
 
